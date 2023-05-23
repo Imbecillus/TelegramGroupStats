@@ -64,7 +64,7 @@ def advanced_strip(word, characters):
     for i in range(len(characters)):
         c = characters[i]
         ix = word.find(c)
-        if ix is not -1:
+        if ix != -1:
             word = word[:ix]
 
     return word
