@@ -248,6 +248,7 @@ dict_user_links = {}
 dict_user_links_per_message = {}
 
 newest_message = -1
+activity_by_weekday_hour = [[0 for _ in range(24)] for _ in range(7)]
 
 for m_id in messagelist.keys():
     m = messagelist[m_id]
@@ -257,10 +258,12 @@ for m_id in messagelist.keys():
     if n % int(0.05 * n_messages) == 0:
         print(f' {round(n / n_messages * 100, 2)}%')
 
+    m_time = None
+    if starting_time is not None or stopping_time is not None:
+        m_time = datetime.strptime(m.get('date'), '%Y-%m-%dT%H:%M:%S')
+
     # Skip message if it is from before the set starting time
     if starting_time is not None:
-        m_time = m.get('date')
-        m_time = datetime.strptime(m_time, '%Y-%m-%dT%H:%M:%S')
         difference = m_time - starting_time
         if (difference / timedelta(seconds=1)) < 0:
             continue
@@ -270,12 +273,16 @@ for m_id in messagelist.keys():
 
     # Skip message if it is from after the set stopping time
     if stopping_time is not None:
-        m_time = m.get('date')
-        m_time = datetime.strptime(m_time, '%Y-%m-%dT%H:%M:%S')
         difference = stopping_time - m_time
         if (difference / timedelta(seconds=1)) <= 0:
             print(f'  Reached stopping time ({stopping_time})')
             break
+
+    if show_visualization:
+        if m_time is None and m.get('date') is not None:
+            m_time = datetime.strptime(m.get('date'), '%Y-%m-%dT%H:%M:%S')
+        if m_time is not None:
+            activity_by_weekday_hour[m_time.weekday()][m_time.hour] += 1
 
     # Get sender id, but ignore "user" prefix for compatibility with old exports
     sender = str(m.get('from_id', None)).replace('user', '')
@@ -478,146 +485,184 @@ if show_visualization:
     print('Showing visualizations...')
     import matplotlib.pyplot as plt
 
+    chart_primary = selected_colors_plt[0] if selected_colors_plt else '#4C78A8'
+    chart_secondary = selected_colors_plt[2] if len(selected_colors_plt) > 2 else '#F58518'
+
+    def finish_figure(fig, filename):
+        fig.tight_layout()
+        if export_visualization:
+            fig.savefig(filename, dpi=180, bbox_inches='tight')
+        plt.show()
+        plt.close(fig)
+
+    def style_axis(ax):
+        ax.set_axisbelow(True)
+        ax.grid(axis='x', color='#D9E1E8', linestyle='--', linewidth=0.7)
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+        ax.spines['left'].set_visible(False)
+        ax.tick_params(axis='y', length=0)
+
+    def plot_ranked_bars(data, title, xlabel, filename, cutoff=None):
+        items = sorted(data.items(), key=lambda item: item[1], reverse=True)
+        if cutoff is not None:
+            items = [item for item in items if item[1] >= cutoff]
+        if arguments.log:
+            items = [item for item in items if item[1] > 0]
+        items = items[:20]
+        if not items:
+            print(f'    No data to plot for {title}')
+            return
+
+        labels = [str(name_from_uid.get(key, key)) for key, _ in items]
+        values = [value for _, value in items]
+        figure_height = max(4, 1.8 + 0.34 * len(items))
+        fig, ax = plt.subplots(figsize=(11, figure_height))
+        positions = list(range(len(items)))
+        ax.barh(positions, values[::-1], color=chart_primary, height=0.72)
+        ax.set_yticks(positions)
+        ax.set_yticklabels(labels[::-1])
+        ax.set_xlabel(xlabel)
+        ax.set_title(title, loc='left', fontweight='bold', pad=12)
+        style_axis(ax)
+        ax.margins(x=0.18)
+        if arguments.log:
+            ax.set_xscale('log')
+        for position, value in zip(positions, values[::-1]):
+            value_label = f'{value:,.1f}' if isinstance(value, float) else f'{value:,}'
+            ax.annotate(value_label, (value, position), xytext=(5, 0),
+                        textcoords='offset points', va='center', fontsize=8)
+        finish_figure(fig, filename)
+
     print('   Users')
-    members = {k: v for k, v in sorted(members.items(), key=lambda item: item[1])}
-    keys = [k for k in members.keys()]
-    for k in keys:
-        if members[k] < vis_member_cutoff:
-            members.pop(k)
+    visible_members = {
+        user_id: count for user_id, count in members.items()
+        if count >= vis_member_cutoff
+    }
+    plot_ranked_bars(visible_members, f'Most active members in {chat_name}',
+                     'Messages', members_file + '.png')
 
-    plt.bar([x + 1 for x in range(len(members))], [members[x] for x in members.keys()], color=selected_colors_plt)
-    plt.xticks([x + 1 for x in range(len(members))], [name_from_uid[x] for x in members.keys()], rotation='vertical', fontsize='x-small')
-    plt.title(f"User-Aktivität in {chat_name}")
-    plt.grid(True, axis='y', linestyle='--')
-    if arguments.log:
-        plt.yscale('log')
-    plt.show()
-    if export_visualization:
-        plt.savefig(members_file + '.png')
-
+    visible_characters = {
+        user_id: count for user_id, count in members_characters_total.items()
+        if user_id in visible_members
+    }
     print('    Total character count')
-    members_characters_total = {k: v for k, v in sorted(members_characters_total.items(), key=lambda item: item[1])}
-    keys = [k for k in members_characters_total.keys()]
-    for k in keys:
-        # Pop if was also sorted out of members
-        if k not in members.keys():
-            members_characters_total.pop(k)
+    plot_ranked_bars(visible_characters, f'Characters sent in {chat_name}',
+                     'Characters', members_file + '_characters.png')
 
-    plt.bar([x + 1 for x in range(len(members_characters_total))], [members_characters_total[x] for x in members_characters_total.keys()], color=selected_colors_plt)
-    plt.xticks([x + 1 for x in range(len(members_characters_total))], [name_from_uid[x] for x in members_characters_total.keys()], rotation='vertical', fontsize='x-small')
-    plt.title(f"Gesamtzahl geschickter Zeichen in {chat_name}")
-    plt.grid(True, axis='y', linestyle='--')
-    if arguments.log:
-        plt.yscale('log')
-    plt.show()
-
+    visible_averages = {
+        user_id: count for user_id, count in members_characters_average.items()
+        if user_id in visible_members
+    }
     print('    Average character count')
-    members_characters_average = {k: v for k, v in sorted(members_characters_average.items(), key=lambda item: item[1])}
-    keys = [k for k in members_characters_average.keys()]
-    for k in keys:
-        # Pop if was also sorted out of members
-        if k not in members.keys():
-            members_characters_average.pop(k)
-
-    plt.bar([x + 1 for x in range(len(members_characters_average))], [members_characters_average[x] for x in members_characters_average.keys()], color=selected_colors_plt)
-    plt.xticks([x + 1 for x in range(len(members_characters_average))], [name_from_uid[x] for x in members_characters_average.keys()], rotation='vertical', fontsize='x-small')
-    plt.title(f"Durchschn. Zeichen pro Nachricht in {chat_name}")
-    plt.grid(True, axis='y', linestyle='--')
-    if arguments.log:
-        plt.yscale('log')
-    plt.show()
+    plot_ranked_bars(visible_averages, f'Average message length in {chat_name}',
+                     'Characters per message', members_file + '_average_length.png')
 
     print('    Number of links')
-    members_links_total = {}
-    members_links_internal = {}
-    members_links_external = {}
-    for member in dict_user_links:
-        members_links_total[member] = dict_user_links[member]['internal'] + dict_user_links[member]['external']
-        members_links_internal[member] = dict_user_links[member]['internal']
-        members_links_external[member] = dict_user_links[member]['external']
-    
-    members_links_total = {k: v for k, v in sorted(members_links_total.items(), key=lambda item: item[1])}
-    keys = [k for k in members_links_total.keys()]
-    for k in keys:
-        # Pop if was also sorted out of members
-        if k not in members.keys():
-            members_links_total.pop(k)
-
-    fig, ax = plt.subplots()
-
-    ax.bar([x + 1 for x in range((len(members_links_total)))], [members_links_internal[x] for x in members_links_total.keys()], label='intern')
-    ax.bar([x + 1 for x in range((len(members_links_total)))], [members_links_external[x] for x in members_links_total.keys()], bottom=[members_links_internal[x] for x in members_links_total.keys()], label='extern')
-    ax.set_ylabel('Anzahl Links')
-    ax.set_title('Interne und externe Links')
-    ax.legend()
-    plt.xticks([x + 1 for x in range(len(members_links_total))], [name_from_uid[x] for x in members_links_total.keys()], rotation='vertical', fontsize='x-small')
-    plt.show()
+    link_totals = {
+        user_id: values['internal'] + values['external']
+        for user_id, values in dict_user_links.items()
+        if user_id in visible_members
+    }
+    link_items = sorted(link_totals.items(), key=lambda item: item[1], reverse=True)[:20]
+    if link_items:
+        link_ids = [user_id for user_id, _ in link_items]
+        labels = [str(name_from_uid.get(user_id, user_id)) for user_id in link_ids]
+        internal = [dict_user_links[user_id]['internal'] for user_id in link_ids]
+        external = [dict_user_links[user_id]['external'] for user_id in link_ids]
+        positions = list(range(len(link_items)))
+        fig, ax = plt.subplots(figsize=(11, max(4, 1.8 + 0.34 * len(link_items))))
+        ax.barh(positions, internal[::-1], color=chart_primary, label='Internal')
+        ax.barh(positions, external[::-1], left=internal[::-1],
+                color=chart_secondary, label='External')
+        ax.set_yticks(positions)
+        ax.set_yticklabels(labels[::-1])
+        ax.set_xlabel('Links')
+        ax.set_title(f'Internal and external links in {chat_name}',
+                     loc='left', fontweight='bold', pad=12)
+        ax.legend(frameon=False)
+        style_axis(ax)
+        ax.margins(x=0.12)
+        finish_figure(fig, members_file + '_links.png')
+    else:
+        print('    No data to plot for links')
 
     print('    Number of links per message')
-    dict_user_links_per_message = {k: v for k, v in sorted(dict_user_links_per_message.items(), key=lambda item: item[1])}
-    keys = [k for k in dict_user_links_per_message.keys()]
-    for k in keys:
-        # Pop if was also sorted out of members
-        if k not in members.keys():
-            dict_user_links_per_message.pop(k)
-
-    plt.bar([x + 1 for x in range(len(dict_user_links_per_message))], [dict_user_links_per_message[x] for x in dict_user_links_per_message.keys()], color=selected_colors_plt)
-    plt.xticks([x + 1 for x in range(len(dict_user_links_per_message))], [name_from_uid[x] for x in dict_user_links_per_message.keys()], rotation='vertical', fontsize='x-small')
-    plt.title(f"Durchschn. Links pro Nachricht {chat_name}")
-    plt.grid(True, axis='y', linestyle='--')
-    if arguments.log:
-        plt.yscale('log')
-    plt.show()
+    visible_links_per_message = {
+        user_id: count for user_id, count in dict_user_links_per_message.items()
+        if user_id in visible_members
+    }
+    plot_ranked_bars(visible_links_per_message,
+                     f'Average links per message in {chat_name}',
+                     'Links per message', members_file + '_links_per_message.png')
 
     print('   Hashtags')
-    hashtags = {k: v for k, v in sorted(hashtags.items(), key=lambda item: item[1])}
-    keys = [k for k in hashtags.keys()]
-    for k in keys:
-        if hashtags[k] < vis_hashtag_cutoff:
-            hashtags.pop(k)
-
-    plt.bar([x + 1 for x in range(len(hashtags))], [hashtags[x] for x in hashtags.keys()], color=selected_colors_plt)
-    plt.xticks([x + 1 for x in range(len(hashtags))], [x for x in hashtags.keys()], rotation='vertical', fontsize='x-small')
-    if arguments.log:
-        plt.yscale('log')
-    plt.title(f"Hashtags in {chat_name}")
-    plt.grid(True, axis='y', linestyle='--')
-    plt.show()
-    if export_visualization:
-        plt.savefig(hashtags_file + '.png')
+    plot_ranked_bars(hashtags, f'Most used hashtags in {chat_name}',
+                     'Uses', hashtags_file + '.png', cutoff=vis_hashtag_cutoff)
 
     if emojis:
         print('   Emojis')
-        dict_emojis = {k: v for k, v in sorted(dict_emojis.items(), key=lambda item: item[1])}
-
-        plt.bar([x + 1 for x in range(len(dict_emojis))], [dict_emojis[x] for x in dict_emojis.keys()], color=selected_colors_plt)
-        plt.xticks([x + 1 for x in range(len(dict_emojis))], [x for x in dict_emojis.keys()], rotation='vertical', fontsize='x-small')
-        if arguments.log:
-            plt.yscale('log')
-        plt.title(f"Emojis in {chat_name}")
-        plt.grid(True, axis='y', linestyle='--')
-        plt.show()
+        plot_ranked_bars(dict_emojis, f'Most used emojis in {chat_name}',
+                         'Uses', emojis_file + '.png')
 
     if directions:
         print('   Directions')
-        dict_directions = {k: v for k, v in sorted(dict_directions.items(), key=lambda item: item[1])}
-
-        plt.bar([x + 1 for x in range(len(dict_directions))], [dict_directions[x] for x in dict_directions.keys()], color=selected_colors_plt)
-        plt.xticks([x + 1 for x in range(len(dict_directions))], [x for x in dict_directions.keys()], rotation='vertical', fontsize='x-small')
-        if arguments.log:
-            plt.yscale('log')
-        plt.title(f"Directions in {chat_name}")
-        plt.grid(True, axis='y', linestyle='--')
-        plt.show()
+        plot_ranked_bars(dict_directions, f'Most used directions in {chat_name}',
+                         'Uses', directions_file + '.png')
 
     print('   Memberzahl')
-    plt.plot([datetime.strptime(x, '%Y-%m-%dT%H:%M:%S') for x in memberzahl_log.keys()], [y for y in memberzahl_log.values()])
-    plt.title(f"User-Entwicklung in {chat_name}")
-    plt.ylim(bottom=0)
-    plt.grid(True, axis='both', linestyle='--')
-    plt.show()
-    if export_visualization:
-        plt.savefig(memberzahl_file + '.png')
+    if memberzahl_log:
+        memberzahl_data = sorted(
+            ((datetime.strptime(timestamp, '%Y-%m-%dT%H:%M:%S'), count)
+             for timestamp, count in memberzahl_log.items()),
+            key=lambda item: item[0]
+        )
+        dates = [item[0] for item in memberzahl_data]
+        counts = [item[1] for item in memberzahl_data]
+        fig, ax = plt.subplots(figsize=(11, 5))
+        ax.plot(dates, counts, marker='o', markersize=4, linewidth=2,
+                color=chart_primary)
+        ax.set_title(f'Member count over time in {chat_name}',
+                     loc='left', fontweight='bold', pad=12)
+        ax.set_ylabel('Members')
+        ax.set_ylim(bottom=0)
+        ax.grid(axis='both', color='#D9E1E8', linestyle='--', linewidth=0.7)
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+        fig.autofmt_xdate()
+        finish_figure(fig, memberzahl_file + '.png')
+    else:
+        print('    No memberzahl history to plot')
+
+    print('   Activity by weekday and hour')
+    weekday_labels = ['Monday', 'Tuesday', 'Wednesday', 'Thursday',
+                      'Friday', 'Saturday', 'Sunday']
+    max_activity = max(max(row) for row in activity_by_weekday_hour)
+    color_max = max(max_activity, 1)
+    fig, ax = plt.subplots(figsize=(13, 5.5))
+    image = ax.imshow(activity_by_weekday_hour, aspect='auto', cmap='Blues',
+                      interpolation='nearest', vmin=0, vmax=color_max)
+    ax.set_xticks(list(range(24)))
+    ax.set_xticklabels([f'{hour:02d}:00' for hour in range(24)])
+    ax.set_yticks(list(range(7)))
+    ax.set_yticklabels(weekday_labels)
+    ax.set_title(f'Messages by weekday and hour in {chat_name}',
+                 loc='left', fontweight='bold', pad=12)
+    ax.set_xlabel('Hour of day')
+    ax.set_ylabel('Day of week')
+    ax.set_xticks([hour - 0.5 for hour in range(25)], minor=True)
+    ax.set_yticks([day - 0.5 for day in range(8)], minor=True)
+    ax.grid(which='minor', color='white', linestyle='-', linewidth=1.5)
+    ax.tick_params(which='minor', bottom=False, left=False)
+    ax.tick_params(axis='x', labelrotation=45)
+    for day, hourly_counts in enumerate(activity_by_weekday_hour):
+        for hour, count in enumerate(hourly_counts):
+            text_color = 'white' if count > color_max * 0.55 else '#243447'
+            ax.text(hour, day, str(count), ha='center', va='center',
+                    color=text_color, fontsize=7)
+    colorbar = fig.colorbar(image, ax=ax, pad=0.02)
+    colorbar.set_label('Messages')
+    finish_figure(fig, members_file + '_activity_by_weekday_hour.png')
 
 if generate_wordcloud:
     print('Generating word clouds...')
