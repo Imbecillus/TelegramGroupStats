@@ -244,6 +244,9 @@ if directions:
 # Initialize dictionary for number of links
 dict_user_links = {}
 
+# Initialize dictionary for number of links per message
+dict_user_links_per_message = {}
+
 newest_message = -1
 
 for m_id in messagelist.keys():
@@ -396,6 +399,8 @@ for m_id in messagelist.keys():
 # Calculate average message lengths
 for sender in members_characters_total.keys():
     members_characters_average[sender] = members_characters_total[sender] / members[sender]
+    if sender in dict_user_links:
+        dict_user_links_per_message[sender] = (dict_user_links[sender]['internal'] + dict_user_links[sender]['external']) / members[sender]
 
 
 print(f'Found {len(members)} people who wrote a message and {len(hashtags)} unique hashtags.')
@@ -546,6 +551,22 @@ if show_visualization:
     ax.set_title('Interne und externe Links')
     ax.legend()
     plt.xticks([x + 1 for x in range(len(members_links_total))], [name_from_uid[x] for x in members_links_total.keys()], rotation='vertical', fontsize='x-small')
+    plt.show()
+
+    print('    Number of links per message')
+    dict_user_links_per_message = {k: v for k, v in sorted(dict_user_links_per_message.items(), key=lambda item: item[1])}
+    keys = [k for k in dict_user_links_per_message.keys()]
+    for k in keys:
+        # Pop if was also sorted out of members
+        if k not in members.keys():
+            dict_user_links_per_message.pop(k)
+
+    plt.bar([x + 1 for x in range(len(dict_user_links_per_message))], [dict_user_links_per_message[x] for x in dict_user_links_per_message.keys()], color=selected_colors_plt)
+    plt.xticks([x + 1 for x in range(len(dict_user_links_per_message))], [name_from_uid[x] for x in dict_user_links_per_message.keys()], rotation='vertical', fontsize='x-small')
+    plt.title(f"Durchschn. Links pro Nachricht {chat_name}")
+    plt.grid(True, axis='y', linestyle='--')
+    if arguments.log:
+        plt.yscale('log')
     plt.show()
 
     print('   Hashtags')
